@@ -76,10 +76,10 @@ export const EvidenceRecordSchema = z.object({
   // Consumer grievance intake fields (product intake requirements).
   // Those marked "product intake requirement" are CivicTrail intake checks,
   // NOT claims about mandatory legal filing requirements.
-  problemDescription: z.string().optional(),
-  sellerOrProvider: z.string().optional(),
-  purchaseEvidence: z.string().optional(),
-  paymentEvidence: z.string().optional(),
+  problemDescription: z.string().max(6000).optional(),
+  sellerOrProvider: z.string().max(500).optional(),
+  purchaseEvidence: z.string().max(500).optional(),
+  paymentEvidence: z.string().max(500).optional(),
 
   // Phase 3 — official consumer route the person is preparing for.
   // "not_sure" (or absent) keeps the route UNRESOLVED -> HUMAN_REVIEW.
@@ -91,18 +91,18 @@ export const EvidenceRecordSchema = z.object({
   // signed, notarized affidavit is available. This is the ONLY consumer
   // document CivicTrail treats as a deterministic requirement, because it is
   // the only one the verified official source states as mandatory.
-  notarizedAffidavit: z.string().optional(),
+  notarizedAffidavit: z.string().max(1000).optional(),
 
   // Cyber financial fraud fields (official complainant checklist on
   // cybercrime.gov.in — presence checks only).
-  incidentDateTime: z.string().optional(),
-  incidentDetails: z.string().optional(),
-  identityDocument: z.string().optional(),
-  bankWalletMerchant: z.string().optional(),
-  transactionId: z.string().optional(),
-  transactionDate: z.string().optional(),
-  fraudAmount: z.string().optional(),
-  supportingEvidence: z.string().optional(),
+  incidentDateTime: z.string().max(100).optional(),
+  incidentDetails: z.string().max(6000).optional(),
+  identityDocument: z.string().max(1000).optional(),
+  bankWalletMerchant: z.string().max(500).optional(),
+  transactionId: z.string().max(100).optional(),
+  transactionDate: z.string().max(100).optional(),
+  fraudAmount: z.string().max(100).optional(),
+  supportingEvidence: z.string().max(2000).optional(),
 
   // Real uploaded file metadata — only present when an actual upload exists.
   identityDocumentFile: UPLOADED_FILE_META_SCHEMA.optional(),
