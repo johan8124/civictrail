@@ -17,6 +17,7 @@
 import { TRIAGE_REQUEST_SCHEMA } from "@/lib/types/civictrail";
 import type { TriageResponse } from "@/lib/types/civictrail";
 import { runTriage } from "@/lib/agent/triage-orchestrator";
+import { resolveClientId } from "@/lib/security/client-ip";
 import { checkRateLimit } from "@/lib/security/rate-limit";
 
 /** Maximum request body size in bytes (1 MB). App Router route handlers do
@@ -28,17 +29,6 @@ function contentLengthExceedsLimit(request: Request): boolean {
   if (contentLength === null) return false; // chunked encoding — check after read
   const length = Number.parseInt(contentLength, 10);
   return Number.isFinite(length) && length > MAX_REQUEST_BODY_BYTES;
-}
-
-function resolveClientId(request: Request): string {
-  // Prefer X-Forwarded-For (first hop) when behind a proxy/load balancer.
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0].trim() || "unknown";
-  }
-  const realIp = request.headers.get("x-real-ip");
-  if (realIp) return realIp;
-  return "unknown";
 }
 
 export async function POST(request: Request): Promise<Response> {

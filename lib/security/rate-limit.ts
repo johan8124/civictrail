@@ -1,87 +1,95 @@
 /**
  * CivicTrail per-instance request rate limiter.
  *
- * IMPORTANT LIMITATION: This is an in-memory, per-instance limiter. It works
- * for single-instance deployments but does NOT provide distributed rate
- * limiting across multiple serverless instances (e.g. Vercel edge functions
- * running in parallel). Because CivicTrail is deployed on serverless
- * infrastructure where each invocation may run on a different instance, this
- * limiter provides best-effort protection per instance only.
+ * Keys are resolved by lib/security/client-ip.ts exclusively from the
+ * Vercel-owned x-vercel-forwarded-for header and are defensively revalidated
+ * here. Callers may pass any string; non-conforming keys are mapped to the
+ * shared unknown-client bucket.
  *
- * Reliable distributed rate limiting requires external infrastructure
- * (Redis, Vercel Rate Limiting, or similar) which would introduce paid
- * dependencies outside CivicTrail's scope (Amendment F). This limiter is a
- * reasonable per-instance safeguard; production deployments should evaluate
- * adding platform-level rate limiting.
+ * IMPORTANT LIMITATION (CT-02, out of scope here): this is an in-memory,
+ * per-instance limiter. It does NOT provide distributed rate limiting across
+ * multiple serverless instances, so the effective limit scales with instance
+ * count. No paid/shared infrastructure is introduced by this module.
  *
- * Window: fixed 60-second window. Limit: 20 requests per window per IP.
- * Keys older than 5 minutes are evicted to prevent unbounded memory growth.
+ * Window: fixed 60-second window. Limit: 20 requests per window per identity.
+ * Keys older than 5 minutes are evicted; the map is capped at 10,000 keys and
+ * new identities are rejected when the cap is reached (fail closed).
  */
+import { normalizeClientKey } from "./client-ip";
 
 interface RateLimitEntry {
   count: number;
   windowStart: number;
 }
 
-const WINDOW_MS = 60 * 1000; // 60 seconds
-const MAX_REQUESTS = 20; // requests per window per IP
-const EVICT_AFTER_MS = 5 * 60 * 1000; // evict keys not seen for 5 minutes
+export interface RateLimitResult {
+  allowed: boolean;
+  remaining: number;
+  resetMs: number;
+}
 
-const clients = new Map<string, RateLimitEntry>();
+export interface RateLimiter {
+  check(clientId: string): RateLimitResult;
+}
+
+const WINDOW_MS = 60 * 1000;
+const MAX_REQUESTS = 20;
+const EVICT_AFTER_MS = 5 * 60 * 1000;
+const MAX_KEYS = 10_000;
 
 function now(): number {
   return Date.now();
 }
 
-function evictStaleEntries(): void {
-  const cutoff = now() - EVICT_AFTER_MS;
-  for (const [key, entry] of clients) {
-    if (entry.windowStart < cutoff) {
-      clients.delete(key);
+/**
+ * Constructs an independent limiter. The module's production entry point uses
+ * one shared instance; tests use this same public factory for isolation.
+ */
+export function createRateLimiter(): RateLimiter {
+  const clients = new Map<string, RateLimitEntry>();
+
+  function evictStaleEntries(): void {
+    const cutoff = now() - EVICT_AFTER_MS;
+    for (const [key, entry] of clients) {
+      if (entry.windowStart < cutoff) {
+        clients.delete(key);
+      }
     }
   }
-}
 
-/**
- * Identifier for rate limiting. Prefers X-Forwarded-For (first hop) when
- * behind a proxy, falls back to the socket remote address, then "unknown".
- * Callers must pass the resolved identifier.
- */
-export function identifyClient(ip?: string | null): string {
-  return ip && ip.length > 0 ? ip : "unknown";
-}
-
-/**
- * Checks whether a request from the given client identifier is allowed.
- * Returns { allowed: boolean; remaining: number; resetMs: number }.
- * When not allowed, remaining is 0 and resetMs is when the window resets.
- */
-export function checkRateLimit(clientId: string): {
-  allowed: boolean;
-  remaining: number;
-  resetMs: number;
-} {
-  evictStaleEntries();
-
-  const entry = clients.get(clientId);
-  const currentTime = now();
-
-  if (!entry || currentTime - entry.windowStart >= WINDOW_MS) {
-    // Start a new window.
-    clients.set(clientId, { count: 1, windowStart: currentTime });
-    return {
-      allowed: true,
-      remaining: MAX_REQUESTS - 1,
-      resetMs: currentTime + WINDOW_MS,
-    };
-  }
-
-  // Same window — increment.
-  entry.count += 1;
-  const remaining = Math.max(0, MAX_REQUESTS - entry.count);
   return {
-    allowed: entry.count <= MAX_REQUESTS,
-    remaining,
-    resetMs: entry.windowStart + WINDOW_MS,
+    check(clientId: string): RateLimitResult {
+      evictStaleEntries();
+
+      const key = normalizeClientKey(clientId);
+      const currentTime = now();
+      const entry = clients.get(key);
+
+      if (!entry || currentTime - entry.windowStart >= WINDOW_MS) {
+        if (!entry && clients.size >= MAX_KEYS) {
+          return { allowed: false, remaining: 0, resetMs: currentTime + WINDOW_MS };
+        }
+        clients.set(key, { count: 1, windowStart: currentTime });
+        return {
+          allowed: true,
+          remaining: MAX_REQUESTS - 1,
+          resetMs: currentTime + WINDOW_MS,
+        };
+      }
+
+      entry.count += 1;
+      const remaining = Math.max(0, MAX_REQUESTS - entry.count);
+      return {
+        allowed: entry.count <= MAX_REQUESTS,
+        remaining,
+        resetMs: entry.windowStart + WINDOW_MS,
+      };
+    },
   };
+}
+
+const defaultLimiter = createRateLimiter();
+
+export function checkRateLimit(clientId: string): RateLimitResult {
+  return defaultLimiter.check(clientId);
 }
