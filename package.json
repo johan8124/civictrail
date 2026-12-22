@@ -2,17 +2,21 @@
   "name": "civictrail",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx tests/deterministic.test.ts && tsx tests/phase2.test.ts && tsx tests/phase3.test.ts && tsx tests/agent-completion.test.ts && tsx tests/agent-latency.test.ts && tsx tests/agent-prompt-injection.test.ts && tsx tests/client-ip.test.ts && tsx tests/rate-limit.test.ts && tsx tests/triage-route.test.ts"
+    "test": "tsx tests/deterministic.test.ts && tsx tests/phase2.test.ts && tsx tests/phase3.test.ts && tsx tests/agent-completion.test.ts && tsx tests/agent-latency.test.ts && tsx tests/agent-prompt-injection.test.ts && tsx tests/client-ip.test.ts && tsx tests/rate-limit.test.ts && tsx tests/distributed-rate-limit.test.ts && tsx tests/triage-route.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.24.0",
     "@modelcontextprotocol/sdk": "^1.32.0",
     "@strands-agents/sdk": "^1.18.0",
+    "@vercel/firewall": "2.0.2",
     "cross-spawn": "^7.1.1",
     "next": "^16.5.1",
     "openai": "^6.49.0",

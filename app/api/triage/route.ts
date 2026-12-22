@@ -18,7 +18,9 @@ import { TRIAGE_REQUEST_SCHEMA } from "@/lib/types/civictrail";
 import type { TriageResponse } from "@/lib/types/civictrail";
 import { runTriage } from "@/lib/agent/triage-orchestrator";
 import { resolveClientId } from "@/lib/security/client-ip";
-import { checkRateLimit } from "@/lib/security/rate-limit";
+import { createDistributedRateLimiter } from "@/lib/security/distributed-rate-limit";
+
+const distributedLimiter = createDistributedRateLimiter();
 
 /** Maximum request body size in bytes (1 MB). App Router route handlers do
  *  not inherit Pages Router bodyParser.sizeLimit, so this is enforced manually. */
@@ -33,7 +35,7 @@ function contentLengthExceedsLimit(request: Request): boolean {
 
 export async function POST(request: Request): Promise<Response> {
   const clientId = resolveClientId(request);
-  const rateLimit = checkRateLimit(clientId);
+  const rateLimit = await distributedLimiter.check(request, clientId);
 
   if (!rateLimit.allowed) {
     return Response.json(
