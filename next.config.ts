@@ -23,7 +23,6 @@ const permissionsPolicy = [
   "magnetometer=()",
   "gyroscope=()",
   "accelerometer=()",
-  "ambient-light-sensor=()",
   "autoplay=(self)",
 ].join(", ");
 
