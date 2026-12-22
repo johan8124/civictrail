@@ -28,9 +28,66 @@ const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
 
 function contentLengthExceedsLimit(request: Request): boolean {
   const contentLength = request.headers.get("content-length");
-  if (contentLength === null) return false; // chunked encoding — check after read
-  const length = Number.parseInt(contentLength, 10);
-  return Number.isFinite(length) && length > MAX_REQUEST_BODY_BYTES;
+  if (contentLength === null || !/^\d+$/.test(contentLength)) {
+    return false; // absent or malformed — enforce via bounded streaming read
+  }
+  return Number(contentLength) > MAX_REQUEST_BODY_BYTES;
+}
+
+type BodyReadResult =
+  | { ok: true; text: string }
+  | { ok: false; reason: "too_large" | "read_failed" };
+
+/**
+ * Reads the request body with a byte budget, cancelling the stream as soon as
+ * the configured limit is exceeded. Decoding happens once after all accepted
+ * chunks are combined, matching `request.text()` UTF-8 semantics without
+ * corrupting multibyte characters split across chunks.
+ */
+async function readBoundedBody(request: Request): Promise<BodyReadResult> {
+  if (request.body === null) return { ok: true, text: "" };
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_REQUEST_BODY_BYTES) {
+        try {
+          await reader.cancel();
+        } catch {
+          // Cancellation failures must not replace the oversized-body result.
+        }
+        return { ok: false, reason: "too_large" };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    try {
+      await reader.cancel();
+    } catch {
+      // Cleanup failure must not replace the read-failed result.
+    }
+    try {
+      reader.releaseLock();
+    } catch {
+      // Lock release is best effort.
+    }
+    return { ok: false, reason: "read_failed" };
+  }
+
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: new TextDecoder().decode(merged) };
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -56,23 +113,19 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  let rawBody: string;
-  try {
-    rawBody = await request.text();
-  } catch {
-    return Response.json({ ok: false, error: "Failed to read request body." }, { status: 400 });
-  }
-
-  if (rawBody.length > MAX_REQUEST_BODY_BYTES) {
+  const bodyRead = await readBoundedBody(request);
+  if (!bodyRead.ok) {
     return Response.json(
-      { ok: false, error: "Request body too large." },
-      { status: 413 },
+      bodyRead.reason === "too_large"
+        ? { ok: false, error: "Request body too large." }
+        : { ok: false, error: "Failed to read request body." },
+      { status: bodyRead.reason === "too_large" ? 413 : 400 },
     );
   }
 
   let body: unknown;
   try {
-    body = JSON.parse(rawBody);
+    body = JSON.parse(bodyRead.text);
   } catch {
     return Response.json({ ok: false, error: "Request body must be valid JSON." }, { status: 400 });
   }
